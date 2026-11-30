@@ -61,6 +61,37 @@ if ( ! function_exists( 'add_filter' ) ) {
 	}
 }
 
+if ( ! function_exists( 'add_action' ) ) {
+	/**
+	 * Register an action callback (shares the filter store; priority/arg-count ignored).
+	 *
+	 * @param string   $tag           Action tag.
+	 * @param callable $callback      Callback.
+	 * @param int      $priority      Priority (ignored).
+	 * @param int      $accepted_args Accepted args (ignored).
+	 * @return bool
+	 */
+	function add_action( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
+		Store::$filters[ $tag ][] = $callback;
+		return true;
+	}
+}
+
+if ( ! function_exists( 'do_action' ) ) {
+	/**
+	 * Run any callbacks registered via add_action.
+	 *
+	 * @param string $tag Action tag.
+	 * @return void
+	 */
+	function do_action( $tag ) {
+		$args = array_slice( func_get_args(), 1 );
+		foreach ( Store::$filters[ $tag ] ?? array() as $callback ) {
+			call_user_func_array( $callback, $args );
+		}
+	}
+}
+
 if ( ! function_exists( 'apply_filters' ) ) {
 	/**
 	 * Apply any callbacks registered via add_filter; pass-through when none.

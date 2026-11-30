@@ -37,6 +37,7 @@ Point the plugin at a store's existing meta instead of its defaults:
 |---|---|
 | `wc_pricebook_tier_requires_explicit_sale_price` | Require a tier's own sale price to be "on sale" (default: fall back to the MSRP sale price when lower) |
 | `wc_pricebook_allow_zero_price` | Keep a resolved $0 as a real price. Default `false` blanks it to "Call for Price" — see [Price resolution](/concepts/resolution#zero-prices) |
+| `wc_pricebook_memoize_prices` | Cache each resolved price for the rest of the request. Default `true`; the cache clears on any product meta, user meta, user role or `wc_pricebook*` option change. Return `false` to resolve every lookup from scratch |
 
 ## Pricelist export
 

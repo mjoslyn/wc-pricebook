@@ -250,6 +250,7 @@ without touching the option:
 | `wc_pricebook_user_meta_keys` / `wc_pricebook_user_pricing_meta` | Point the plugin at a store's existing meta keys |
 | `wc_pricebook_base_meta` / `wc_pricebook_bulk_pricing_meta` | MSRP / bulk‑pricing meta keys |
 | `wc_pricebook_allow_zero_price` | Keep a resolved $0 as a real price (default: blank to "Call for Price") |
+| `wc_pricebook_memoize_prices` | Cache resolved prices for the request (default: true) |
 | `wc_pricebook_export_settings` | Pricelist‑export recipient / schedule / role filter |
 | `wc_pricebook_export_product_ids` / `wc_pricebook_export_user_query` | Products / user query for the pricelist export |
 | `wc_pricebook_catalog_pdf_enabled` | Turn the catalog PDF/CSV export on (default off) |

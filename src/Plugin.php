@@ -126,6 +126,8 @@ class Plugin {
 		}
 		$this->booted = true;
 
+		$this->engine->enable_memo();
+
 		( new WooHooks( $this->config, $this->context, $this->engine ) )->register();
 		( new Shortcodes( $this->config, $this->context, $this->engine ) )->register();
 

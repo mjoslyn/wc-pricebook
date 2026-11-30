@@ -42,6 +42,27 @@ class PriceEngine {
 	private $rules;
 
 	/**
+	 * Per-request memo of {@see self::effective_price} results, keyed by
+	 * {@see self::memo_key}. Null while memoization is off.
+	 *
+	 * WooCommerce re-reads a product's price many times per page — Product Bundles
+	 * alone re-prices every bundled item for each bundle min/max lookup, a few hundred
+	 * calls for a few dozen products on a shop page — and each call runs the full
+	 * tier resolution. The result only depends on the incoming price, the product,
+	 * the pricing user and the stored meta/config, so it is cached for the request
+	 * and dropped whenever product meta, user meta or the plugin config changes.
+	 *
+	 * @var array<string,mixed>|null
+	 */
+	private $memo = null;
+
+	/**
+	 * Upper bound on memo entries, so a long WP-CLI run (exports, imports) that
+	 * prices thousands of product/user pairs cannot grow it without limit.
+	 */
+	const MEMO_MAX = 5000;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param Config  $config  Plugin config.
@@ -549,6 +570,106 @@ class PriceEngine {
 	 * @return mixed
 	 */
 	public function effective_price( $price, $product, $user_id = null ) {
+		$key = ( null !== $this->memo ) ? $this->memo_key( $price, $product, $user_id ) : null;
+		if ( null !== $key && array_key_exists( $key, (array) $this->memo ) ) {
+			return $this->memo[ $key ];
+		}
+
+		$resolved = $this->resolve_effective_price( $price, $product, $user_id );
+
+		if ( null !== $key ) {
+			if ( count( (array) $this->memo ) >= self::MEMO_MAX ) {
+				$this->memo = array();
+			}
+			$this->memo[ $key ] = $resolved;
+		}
+		return $resolved;
+	}
+
+	/**
+	 * Turn on the per-request effective-price memo and clear it whenever an input
+	 * changes. Called once by {@see Plugin::boot}; an engine constructed directly
+	 * (tests, one-off scripts) stays unmemoized. Sites can opt out with the
+	 * wc_pricebook_memoize_prices filter.
+	 *
+	 * @return void
+	 */
+	public function enable_memo() {
+		/**
+		 * Whether to cache resolved prices for the rest of the request.
+		 *
+		 * @param bool $enabled Default true.
+		 */
+		if ( ! apply_filters( 'wc_pricebook_memoize_prices', true ) ) {
+			return;
+		}
+		$this->memo = array();
+
+		$flush = array( $this, 'flush_memo' );
+		foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta', 'added_user_meta', 'updated_user_meta', 'deleted_user_meta', 'clean_post_cache', 'set_user_role', 'add_user_role', 'remove_user_role' ) as $hook ) {
+			add_action( $hook, $flush, 10, 0 );
+		}
+		add_action(
+			'updated_option',
+			function ( $option ) {
+				if ( 0 === strpos( (string) $option, 'wc_pricebook' ) ) {
+					$this->flush_memo();
+				}
+			},
+			10,
+			1
+		);
+	}
+
+	/**
+	 * Drop every memoized price (no-op while memoization is off).
+	 *
+	 * @return void
+	 */
+	public function flush_memo() {
+		if ( null !== $this->memo ) {
+			$this->memo = array();
+		}
+	}
+
+	/**
+	 * Memo key for an effective-price lookup, or null when the call cannot be cached.
+	 *
+	 * For the current user the key carries the resolved pricing user and, for
+	 * managers, the switcher preview role, so a mid-request change of either misses.
+	 *
+	 * @param mixed    $price   Incoming price.
+	 * @param mixed    $product Product (needs get_id()).
+	 * @param int|null $user_id Optional explicit user.
+	 * @return string|null
+	 */
+	private function memo_key( $price, $product, $user_id ) {
+		if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
+			return null;
+		}
+		if ( null !== $price && ! is_scalar( $price ) ) {
+			return null;
+		}
+		if ( null !== $user_id ) {
+			$who = 'x' . (int) $user_id;
+		} else {
+			$who = 'u' . (int) $this->context->pricing_user_id();
+			if ( $this->context->is_manager() ) {
+				$who .= 'm' . $this->context->switcher_role();
+			}
+		}
+		return (int) $product->get_id() . '|' . $who . '|' . gettype( $price ) . ':' . (string) $price;
+	}
+
+	/**
+	 * Uncached body of {@see self::effective_price}.
+	 *
+	 * @param mixed    $price   Incoming price.
+	 * @param mixed    $product Product.
+	 * @param int|null $user_id Optional explicit user.
+	 * @return mixed
+	 */
+	private function resolve_effective_price( $price, $product, $user_id ) {
 		$regular = $this->price_for_user( $price, $product, $user_id, false );
 		$sale    = $this->price_for_user( $price, $product, $user_id, true );
 
