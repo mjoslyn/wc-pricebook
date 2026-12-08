@@ -18,7 +18,11 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
-    "@wordpress/env": "^10.0.0",
+    "@wordpress/env": "^12.3.0",
     "vitepress": "^1.6.4"
+  },
+  "overrides": {
+    "ws": "^8.23.1",
+    "qs": "^6.17.1"
   }
 }
