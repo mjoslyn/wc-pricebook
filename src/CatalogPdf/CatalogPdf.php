@@ -334,7 +334,7 @@ class CatalogPdf {
 		if ( '' !== $lock ) {
 			// add_option() returns false when the row exists, so a burst of requests
 			// builds the file about once (best effort: the check is not atomic).
-			if ( ! add_option( $lock, time(), '', 'no' ) ) {
+			if ( ! add_option( $lock, time(), '', false ) ) {
 				if ( time() - (int) get_option( $lock, 0 ) < self::LOCK_SECONDS ) {
 					status_header( 503 );
 					header( 'Retry-After: 10' );
