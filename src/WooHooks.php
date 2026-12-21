@@ -93,6 +93,19 @@ class WooHooks {
 		add_filter( 'woocommerce_product_variation_get_regular_price', array( $this, 'hide_variation_price' ), 999, 2 );
 		add_filter( 'woocommerce_product_variation_get_sale_price', array( $this, 'hide_variation_price' ), 990, 2 );
 		add_filter( 'woocommerce_get_price_html', array( $this, 'hidden_price_html' ), 100, 2 );
+		// A variable product's price range (Store API price_range, structured data,
+		// get_variation_price()) is built from get_price( 'edit' ), which skips the
+		// getters above, so blank those prices too and keep the cached ranges per
+		// hidden/visible state.
+		add_filter( 'woocommerce_variation_prices_price', array( $this, 'hide_variation_price' ), 99, 2 );
+		add_filter( 'woocommerce_variation_prices_regular_price', array( $this, 'hide_variation_price' ), 99, 2 );
+		add_filter( 'woocommerce_variation_prices_sale_price', array( $this, 'hide_variation_price' ), 99, 2 );
+		add_filter( 'woocommerce_get_variation_prices_hash', array( $this, 'variation_prices_hash' ), 99, 2 );
+		add_filter( 'woocommerce_structured_data_product', array( $this, 'hidden_structured_data' ), 99, 2 );
+
+		// The Store API's single-product routes (by ID or slug) do not run a product
+		// query, so pre_get_posts does not cover them.
+		add_filter( 'rest_request_before_callbacks', array( $this, 'block_hidden_store_api_product' ), 10, 3 );
 
 		// Catalog visibility ("Hide Product" + a user's include/exclude lists), enforced
 		// on every front-end product query, the single product page, and purchase.
@@ -438,6 +451,69 @@ class WooHooks {
 	public function hide_variation_price( $price, $variation ) {
 		$product_id = $this->gate_product_id( $variation );
 		return ( $product_id && $this->engine->price_hidden( $product_id ) ) ? '' : $price;
+	}
+
+	/**
+	 * Split WooCommerce's cached variation price ranges by whether the price is
+	 * hidden for the viewer, so a range built for one audience is never served to
+	 * another.
+	 *
+	 * @param array<int|string,mixed> $hash    Hash parts.
+	 * @param \WC_Product             $product Variable product.
+	 * @return array<int|string,mixed>
+	 */
+	public function variation_prices_hash( $hash, $product ) {
+		$product_id = $this->gate_product_id( $product );
+		$hash       = is_array( $hash ) ? $hash : array( $hash );
+		$hash[]     = 'pricebook_hidden:' . ( ( $product_id && $this->engine->price_hidden( $product_id ) ) ? '1' : '0' );
+		return $hash;
+	}
+
+	/**
+	 * Drop the offers (prices) from a product's structured data when its price is
+	 * hidden for the viewer.
+	 *
+	 * @param array<string,mixed> $markup  Structured data.
+	 * @param \WC_Product         $product Product.
+	 * @return array<string,mixed>
+	 */
+	public function hidden_structured_data( $markup, $product ) {
+		$product_id = $this->gate_product_id( $product );
+		if ( is_array( $markup ) && $product_id && $this->engine->price_hidden( $product_id ) ) {
+			unset( $markup['offers'] );
+		}
+		return $markup;
+	}
+
+	/**
+	 * Return a 404 from the Store API single-product routes (by ID or slug) for a
+	 * product hidden from the viewer.
+	 *
+	 * @param mixed            $response Response so far (null to continue).
+	 * @param mixed            $handler  Route handler.
+	 * @param \WP_REST_Request $request  Request.
+	 * @return mixed
+	 */
+	public function block_hidden_store_api_product( $response, $handler, $request ) {
+		if ( null !== $response || ! is_object( $request ) || ! method_exists( $request, 'get_route' ) ) {
+			return $response;
+		}
+		if ( ! preg_match( '#^/wc/store(?:/v\d+)?/products/([^/]+)/?$#', (string) $request->get_route(), $m ) ) {
+			return $response;
+		}
+
+		$product_id = 0;
+		if ( ctype_digit( $m[1] ) ) {
+			$product_id = (int) $m[1];
+		} elseif ( function_exists( 'get_page_by_path' ) ) {
+			$post       = get_page_by_path( sanitize_title( urldecode( $m[1] ) ), OBJECT, 'product' );
+			$product_id = $post ? (int) $post->ID : 0;
+		}
+		$product = $product_id > 0 && function_exists( 'wc_get_product' ) ? wc_get_product( $product_id ) : null;
+		if ( ! $product || ! $this->hidden_from_viewer( $this->gate_product_id( $product ) ) ) {
+			return $response;
+		}
+		return new \WP_Error( 'woocommerce_rest_product_invalid_id', __( 'Invalid product ID.', 'wc-pricebook' ), array( 'status' => 404 ) );
 	}
 
 	/**

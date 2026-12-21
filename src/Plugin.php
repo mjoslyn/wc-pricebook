@@ -193,6 +193,7 @@ class Plugin {
 		// Drop any in-progress background export: queued batches, its state, and any
 		// export file left on disk.
 		ExportModule::purge();
+		\WCPricebook\CatalogPdf\CatalogPdf::purge_cache();
 		flush_rewrite_rules();
 	}
 }

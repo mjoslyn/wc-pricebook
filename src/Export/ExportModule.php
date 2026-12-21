@@ -304,7 +304,7 @@ class ExportModule {
 	 * @param bool $create Whether to create and protect the directory.
 	 * @return string
 	 */
-	private static function export_dir( $create ) {
+	public static function export_dir( $create ) {
 		if ( ! function_exists( 'wp_upload_dir' ) ) {
 			return '';
 		}

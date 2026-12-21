@@ -212,6 +212,60 @@ class WooHooksTest extends TestCase {
 		$this->assertSame( '45', $this->hooks->hide_variation_price( '45', $variation ) );
 	}
 
+	public function test_variation_price_range_is_blanked_when_parent_price_is_hidden() {
+		$this->gated_product();
+		$variation = new class() {
+			public function get_id() {
+				return 21;
+			}
+			public function get_parent_id() {
+				return 20;
+			}
+			public function get_type() {
+				return 'variation';
+			}
+		};
+		$parent    = new FakeProduct( 20, 'variable' );
+
+		// The range filters (woocommerce_variation_prices_*) pass the variation too.
+		$this->assertSame( '', $this->hooks->hide_variation_price( '45', $variation ) );
+		// Cached ranges are keyed by the hidden state.
+		$this->assertSame( array( 'x', 'pricebook_hidden:1' ), $this->hooks->variation_prices_hash( array( 'x' ), $parent ) );
+		// Structured data loses its offers.
+		$markup = $this->hooks->hidden_structured_data( array( 'name' => 'P', 'offers' => array( 'price' => '45' ) ), $parent );
+		$this->assertArrayNotHasKey( 'offers', $markup );
+
+		// Not hidden: the hash flag flips and the offers stay.
+		$this->set_terms( 20, 'product_cat', array() );
+		$this->assertSame( array( 'x', 'pricebook_hidden:0' ), $this->hooks->variation_prices_hash( array( 'x' ), $parent ) );
+		$markup = $this->hooks->hidden_structured_data( array( 'offers' => array( 'price' => '45' ) ), $parent );
+		$this->assertArrayHasKey( 'offers', $markup );
+	}
+
+	public function test_store_api_single_product_route_hides_hidden_products() {
+		// The 'region_a' visibility role hides category 555 from dealers (user 5).
+		$this->set_terms( 30, 'product_cat', array( 555 ) );
+		$this->set_terms( 31, 'product_cat', array( 123 ) );
+		$request = static function ( $route ) {
+			return new class( $route ) {
+				private $route;
+				public function __construct( $route ) {
+					$this->route = $route;
+				}
+				public function get_route() {
+					return $this->route;
+				}
+			};
+		};
+
+		$this->assertInstanceOf( \WP_Error::class, $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/store/v1/products/30' ) ) );
+		$this->assertInstanceOf( \WP_Error::class, $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/store/products/30' ) ) );
+		$this->assertNull( $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/store/v1/products/31' ) ) );
+		// Other routes and already-answered requests are left alone.
+		$this->assertNull( $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/store/v1/products/30/reviews' ) ) );
+		$this->assertSame( 'done', $this->hooks->block_hidden_store_api_product( 'done', null, $request( '/wc/store/v1/products/30' ) ) );
+	}
+
 	public function test_hidden_products_are_removed_from_product_queries() {
 		// The 'region_a' visibility role hides category 555 from dealers (user 5).
 		$this->set_terms( 30, 'product_cat', array( 555 ) );

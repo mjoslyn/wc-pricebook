@@ -37,6 +37,7 @@ Point the plugin at a store's existing meta instead of its defaults:
 |---|---|
 | `wc_pricebook_tier_requires_explicit_sale_price` | Require a tier's own sale price to be "on sale" (default: fall back to the MSRP sale price when lower) |
 | `wc_pricebook_allow_zero_price` | Keep a resolved $0 as a real price. Default `false` blanks it to "Call for Price" — see [Price resolution](/concepts/resolution#zero-prices) |
+| `wc_pricebook_bulk_table_allow_role_attr` | Whether the bulk-pricing shortcodes honor `role="all"` or a tier key for this viewer (`$allowed`, `$role`, `$product_id`). Default: managers only; others always see their own tier |
 | `wc_pricebook_memoize_prices` | Cache each resolved price for the rest of the request. Default `true`; the cache clears on any product meta, user meta, user role or `wc_pricebook*` option change. Return `false` to resolve every lookup from scratch |
 
 ## Pricelist export
@@ -68,6 +69,8 @@ Used by the [catalog export](/reference/catalog-export). The module is **off by 
 | `wc_pricebook_catalog_pdf_button_label` / `wc_pricebook_catalog_csv_button_label` | Download button text |
 | `wc_pricebook_catalog_pdf_filename` / `wc_pricebook_catalog_csv_filename` | Downloaded file names |
 | `wc_pricebook_catalog_pdf_mpdf_config` | mPDF constructor config (format, margins, tempDir) |
+| `wc_pricebook_catalog_cache_ttl` | Seconds a cached catalog is served before rebuilding (default 900; `0` disables) |
+| `wc_pricebook_catalog_cache_key` | Cache key for the viewer (`$key`, `$format`); default covers the logged-in and pricing user |
 
 ## Example
 

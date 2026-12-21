@@ -403,3 +403,15 @@ if ( ! function_exists( 'get_posts' ) ) {
 		return $out;
 	}
 }
+
+if ( ! function_exists( 'wc_get_product' ) ) {
+	/**
+	 * Product lookup returning a test double for any positive ID.
+	 *
+	 * @param int $product_id Product ID.
+	 * @return \WCPricebook\Tests\FakeProduct|false
+	 */
+	function wc_get_product( $product_id ) {
+		return (int) $product_id > 0 ? new \WCPricebook\Tests\FakeProduct( (int) $product_id ) : false;
+	}
+}

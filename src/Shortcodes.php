@@ -219,6 +219,28 @@ class Shortcodes {
 	 */
 	private function bulk_sections( $product_id, $role ) {
 		$tiers = $this->config->tiers();
+
+		// Only a manager may ask for another tier's breaks ('all' or a tier key);
+		// anyone else gets their own tier's table, with its price gates. Gated on the
+		// real user so it holds while a manager previews as a customer.
+		$is_manager = $this->context->current_user_is_manager();
+		/**
+		 * Filters whether the `role` attribute of the bulk-pricing shortcodes is honored
+		 * for the current viewer. Default: managers only.
+		 *
+		 * @param bool   $allowed    Whether the role attribute is honored.
+		 * @param string $role       Requested role attribute.
+		 * @param int    $product_id Product ID.
+		 */
+		if ( '' !== $role && ! apply_filters( 'wc_pricebook_bulk_table_allow_role_attr', $is_manager, $role, $product_id ) ) {
+			$role = '';
+		}
+
+		// A product hidden from the viewer has no visible pricing at all.
+		if ( ! $is_manager && empty( $this->context->product_visible_for_user( $product_id, $this->context->pricing_user_id() )['visible'] ) ) {
+			return array();
+		}
+
 		if ( 'all' === $role ) {
 			$role_keys = array_keys( $tiers );
 		} elseif ( '' !== $role ) {

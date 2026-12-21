@@ -35,9 +35,23 @@ All three tags are filterable — see [Filters & hooks](/reference/filters#catal
 
 ## Download endpoint
 
-The buttons and URL shortcodes point at `admin-post.php?action=wc_pricebook_catalog_pdf&format=pdf|csv`,
-protected by a WordPress nonce. Because the nonce is embedded in the rendered link, take care
-when placing these on a **page-cached** URL — a cached nonce can expire while the page persists.
+The buttons and URL shortcodes point at `/catalog-download/pdf/` and `/catalog-download/csv/`
+(or `?wc_pricebook_catalog=pdf|csv` without pretty permalinks). The endpoint is public and
+needs no nonce, so the links are safe on page-cached URLs. Each viewer gets a catalog built
+from their own pricing and visibility.
+
+The catalog leaves out products hidden from the viewer, products set to
+**Catalog visibility: Hidden**, and password-protected products.
+
+### Caching
+
+Building the catalog walks every product, so the output is cached on disk for 15 minutes
+per viewer (all guests share one copy). The cache lives in the protected
+`uploads/wc-pricebook/` directory under unguessable names, and is cleared whenever a product,
+product category, user role or profile, or the Pricebook settings change. While one request
+builds a file, concurrent requests for the same file get a `503` with `Retry-After`.
+Managers are never cached, since they preview other pricing views. Tune it with
+`wc_pricebook_catalog_cache_ttl` (seconds, `0` disables) and `wc_pricebook_catalog_cache_key`.
 
 ## Example — a store-specific catalog
 

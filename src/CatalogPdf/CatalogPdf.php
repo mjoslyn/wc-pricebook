@@ -31,6 +31,7 @@ use WCPricebook\Config;
 use WCPricebook\Context;
 use WCPricebook\PriceEngine;
 use WCPricebook\Export\Csv;
+use WCPricebook\Export\ExportModule;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -52,6 +53,15 @@ class CatalogPdf {
 
 	/** Default shortcode tag (a host typically overrides this via filter). */
 	const DEFAULT_SHORTCODE = 'wc_pricebook_catalog';
+
+	/** Option holding the catalog cache generation. */
+	const CACHE_VERSION_OPTION = 'wc_pricebook_catalog_cache_ver';
+
+	/** Option-name prefix for the per-file build lock. */
+	const LOCK_PREFIX = 'wc_pricebook_catalog_lock_';
+
+	/** Seconds after which a build lock is treated as stale. */
+	const LOCK_SECONDS = 120;
 
 	/**
 	 * Plugin config.
@@ -92,6 +102,12 @@ class CatalogPdf {
 	 * feature via the wc_pricebook_catalog_pdf_enabled filter.
 	 */
 	public function register() {
+		// Invalidate cached catalogs whenever what they show can change. Registered
+		// even while disabled so a re-enabled endpoint never serves stale files.
+		foreach ( array( 'save_post_product', 'woocommerce_update_product', 'deleted_post', 'created_product_cat', 'edited_product_cat', 'delete_product_cat', 'profile_update', 'set_user_role', 'add_user_role', 'remove_user_role', 'update_option_' . Config::OPTION ) as $hook ) {
+			add_action( $hook, array( self::class, 'flush_cache' ), 10, 0 );
+		}
+
 		$enabled = (bool) apply_filters( 'wc_pricebook_catalog_pdf_enabled', false );
 		if ( ! $enabled ) {
 			return;
@@ -168,8 +184,8 @@ class CatalogPdf {
 	 * Handler for template_redirect: stream the catalog when the endpoint is requested.
 	 *
 	 * The catalog is public and read-only (its content is derived from the current
-	 * viewer's own pricing), so no nonce is required — which also keeps the button
-	 * URLs cacheable.
+	 * viewer's own pricing), so no nonce is required. Output is cached per viewer
+	 * ({@see self::serve}) so the public URL cannot be used to exhaust the server.
 	 */
 	public function maybe_stream() {
 		$format = (string) get_query_var( self::QUERY_VAR );
@@ -179,10 +195,7 @@ class CatalogPdf {
 		if ( 'pdf' !== $format && 'csv' !== $format ) {
 			return;
 		}
-		if ( 'csv' === $format ) {
-			$this->stream_csv();
-		}
-		$this->stream_pdf();
+		$this->serve( $format );
 	}
 
 	/**
@@ -266,15 +279,16 @@ class CatalogPdf {
 	}
 
 	/**
-	 * Build the catalog PDF and stream it as a download.
+	 * Build the catalog PDF and return its bytes.
+	 *
+	 * @return string
 	 */
-	private function stream_pdf() {
+	private function build_pdf() {
 		if ( ! class_exists( \Mpdf\Mpdf::class ) ) {
 			wp_die( esc_html__( 'PDF library (mPDF) is not installed.', 'wc-pricebook' ) );
 		}
 
-		$html     = $this->build_html();
-		$filename = (string) apply_filters( 'wc_pricebook_catalog_pdf_filename', 'catalog-' . gmdate( 'Y-m-d' ) . '.pdf' );
+		$html = $this->build_html();
 
 		$tmp_dir = trailingslashit( wp_upload_dir()['basedir'] ) . 'wc-pricebook-mpdf';
 		wp_mkdir_p( $tmp_dir );
@@ -295,25 +309,179 @@ class CatalogPdf {
 		$mpdf                  = new \Mpdf\Mpdf( $mpdf_config );
 		$mpdf->showImageErrors = false; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- mPDF API. // Skip (don't fatal on) an unreachable logo image.
 		$mpdf->WriteHTML( $html );
-		$mpdf->Output( $filename, \Mpdf\Output\Destination::DOWNLOAD );
+		return (string) $mpdf->Output( '', \Mpdf\Output\Destination::STRING_RETURN );
+	}
+
+	/**
+	 * Serve the catalog in the given format, from the cache when a fresh copy exists.
+	 *
+	 * The endpoint is public, and building the catalog walks every product (plus an
+	 * mPDF render), so non-manager output is cached per viewer on disk and a cache miss
+	 * holds a lock: a burst of requests builds the file once instead of once each.
+	 *
+	 * @param string $format 'pdf' or 'csv'.
+	 * @return void
+	 */
+	private function serve( $format ) {
+		$cache_file = $this->cache_file( $format );
+		$ttl        = $this->cache_ttl();
+
+		if ( '' !== $cache_file && is_readable( $cache_file ) && ( time() - (int) filemtime( $cache_file ) ) < $ttl ) {
+			$this->send( $format, (string) file_get_contents( $cache_file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		}
+
+		$lock = '' !== $cache_file ? self::LOCK_PREFIX . md5( $cache_file ) : '';
+		if ( '' !== $lock ) {
+			// add_option() returns false when the row exists, so a burst of requests
+			// builds the file about once (best effort: the check is not atomic).
+			if ( ! add_option( $lock, time(), '', 'no' ) ) {
+				if ( time() - (int) get_option( $lock, 0 ) < self::LOCK_SECONDS ) {
+					status_header( 503 );
+					header( 'Retry-After: 10' );
+					nocache_headers();
+					exit;
+				}
+				update_option( $lock, time(), false ); // Stale lock from a request that died.
+			}
+		}
+
+		try {
+			$body = 'csv' === $format ? "\xEF\xBB\xBF" . $this->build_csv() : $this->build_pdf();
+			if ( '' !== $cache_file ) {
+				$this->prune_cache();
+				@file_put_contents( $cache_file, $body, LOCK_EX ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			}
+		} finally {
+			if ( '' !== $lock ) {
+				delete_option( $lock );
+			}
+		}
+
+		$this->send( $format, $body );
+	}
+
+	/**
+	 * Send a built catalog as a download and end the request.
+	 *
+	 * @param string $format 'pdf' or 'csv'.
+	 * @param string $body   File contents.
+	 * @return void
+	 */
+	private function send( $format, $body ) {
+		$default  = 'catalog-' . gmdate( 'Y-m-d' ) . '.' . $format;
+		$filename = (string) apply_filters( 'wc_pricebook_catalog_' . $format . '_filename', $default );
+		$filename = sanitize_file_name( $filename );
+		if ( '' === $filename ) {
+			$filename = $default;
+		}
+
+		nocache_headers();
+		header( 'Content-Type: ' . ( 'csv' === $format ? 'text/csv; charset=utf-8' : 'application/pdf' ) );
+		header( 'Content-Disposition: attachment; filename="' . $filename . '"' );
+		header( 'Content-Length: ' . strlen( $body ) );
+		header( 'X-Content-Type-Options: nosniff' );
+		echo $body; // phpcs:ignore WordPress.Security.EscapeOutput -- file download body, not HTML.
 		exit;
 	}
 
 	/**
-	 * Build the catalog CSV and stream it as a download.
+	 * Seconds a cached catalog stays fresh (0 disables the cache).
 	 *
-	 * Columns: SKU, Name, Price (the viewer's own price), Description, Category, URL.
-	 * The URL cell is a spreadsheet =HYPERLINK() so it shows a "Click to View" link.
+	 * @return int
 	 */
-	private function stream_csv() {
-		$filename = (string) apply_filters( 'wc_pricebook_catalog_csv_filename', 'catalog-' . gmdate( 'Y-m-d' ) . '.csv' );
+	private function cache_ttl() {
+		/**
+		 * Filters how long a cached catalog PDF/CSV is served before it is rebuilt.
+		 * Return 0 to disable caching (not recommended: the endpoint is public).
+		 *
+		 * @param int $seconds Lifetime in seconds. Default 15 minutes.
+		 */
+		return max( 0, (int) apply_filters( 'wc_pricebook_catalog_cache_ttl', 15 * MINUTE_IN_SECONDS ) );
+	}
 
-		nocache_headers();
-		header( 'Content-Type: text/csv; charset=utf-8' );
-		header( 'Content-Disposition: attachment; filename="' . $filename . '"' );
-		echo "\xEF\xBB\xBF"; // UTF-8 BOM so Excel reads accents correctly.
-		echo $this->build_csv(); // phpcs:ignore WordPress.Security.EscapeOutput -- CSV body, not HTML.
-		exit;
+	/**
+	 * Cache file for the current viewer and format, or '' when the output is not
+	 * cached (managers, who preview other pricing views; caching disabled; or no
+	 * writable uploads directory).
+	 *
+	 * The file lives in the protected uploads/wc-pricebook directory under a keyed
+	 * HMAC name, so it cannot be guessed or fetched directly. The key covers the
+	 * logged-in user (the PDF prints their email) and the resolved pricing user.
+	 *
+	 * @param string $format 'pdf' or 'csv'.
+	 * @return string
+	 */
+	private function cache_file( $format ) {
+		if ( $this->cache_ttl() <= 0 || $this->context->current_user_is_manager() ) {
+			return '';
+		}
+		$dir = ExportModule::export_dir( true );
+		if ( '' === $dir ) {
+			return '';
+		}
+		$key = (string) apply_filters(
+			'wc_pricebook_catalog_cache_key',
+			$format . '|' . get_current_user_id() . '|' . $this->context->pricing_user_id(),
+			$format
+		);
+		$name = hash_hmac( 'sha256', $key, wp_salt( 'auth' ) );
+		return $dir . '/catalog-' . self::cache_version() . '-' . $name . '.' . $format;
+	}
+
+	/**
+	 * The current cache generation. Bumped whenever products, categories, users or
+	 * the plugin config change, which orphans every older cached file.
+	 *
+	 * @return string
+	 */
+	private static function cache_version() {
+		$version = (string) get_option( self::CACHE_VERSION_OPTION, '' );
+		return '' !== $version ? $version : '0';
+	}
+
+	/**
+	 * Invalidate every cached catalog (hooked to product/category/user/config changes).
+	 *
+	 * @return void
+	 */
+	public static function flush_cache() {
+		update_option( self::CACHE_VERSION_OPTION, (string) ( (int) self::cache_version() + 1 ), true );
+	}
+
+	/**
+	 * Delete cached catalogs from older generations or past their lifetime.
+	 *
+	 * @return void
+	 */
+	private function prune_cache() {
+		$dir = ExportModule::export_dir( false );
+		if ( '' === $dir ) {
+			return;
+		}
+		$current = 'catalog-' . self::cache_version() . '-';
+		$ttl     = $this->cache_ttl();
+		$files   = glob( $dir . '/catalog-*' );
+		foreach ( is_array( $files ) ? $files : array() as $file ) {
+			if ( 0 !== strpos( basename( $file ), $current ) || ( time() - (int) filemtime( $file ) ) >= $ttl ) {
+				@unlink( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+		}
+	}
+
+	/**
+	 * Delete every cached catalog (plugin deactivation).
+	 *
+	 * @return void
+	 */
+	public static function purge_cache() {
+		$dir = ExportModule::export_dir( false );
+		if ( '' === $dir ) {
+			return;
+		}
+		$files = glob( $dir . '/catalog-*' );
+		foreach ( is_array( $files ) ? $files : array() as $file ) {
+			@unlink( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
 	}
 
 	/**
@@ -571,13 +739,24 @@ class CatalogPdf {
 					'post_type'      => 'product',
 					'posts_per_page' => -1,
 					'post_status'    => 'publish',
+					// Password-protected products keep their details behind the password.
+					'has_password'   => false,
 					'orderby'        => 'title',
 					'order'          => 'ASC',
 					'tax_query'      => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+						'relation' => 'AND',
 						array(
 							'taxonomy' => 'product_cat',
 							'field'    => 'term_id',
 							'terms'    => $category->term_id,
+						),
+						// Products set to "Catalog visibility: Hidden" (or search-only)
+						// stay out of the catalog, as on the storefront.
+						array(
+							'taxonomy' => 'product_visibility',
+							'field'    => 'name',
+							'terms'    => array( 'exclude-from-catalog' ),
+							'operator' => 'NOT IN',
 						),
 					),
 				)

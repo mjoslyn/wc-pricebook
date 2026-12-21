@@ -67,4 +67,34 @@ class ShortcodesTest extends TestCase {
 		Store::$user_meta[9]['pricebook_switcher_role'] = 'dealer';
 		$this->assertSame( '1', $sc->render_bulk_applies( array( 'product' => 10 ) ) );
 	}
+
+	public function test_role_attribute_is_ignored_for_non_managers() {
+		// A customer with no tier must not read the dealer table by asking for it.
+		$this->seed_dealer_bulk_product();
+		Store::add_user( 6, array( 'customer' ), array() );
+		Store::$current_user = 6;
+		$sc = $this->shortcodes();
+
+		$this->assertSame( '', $sc->render_bulk_applies( array( 'product' => 10, 'role' => 'dealer' ) ) );
+		$this->assertSame( '', $sc->render_bulk_applies( array( 'product' => 10, 'role' => 'all' ) ) );
+		$this->assertSame( '', $sc->render_bulk_table( array( 'product' => 10, 'role' => 'all' ) ) );
+	}
+
+	public function test_role_attribute_is_honored_for_managers() {
+		$this->seed_dealer_bulk_product();
+		Store::add_user( 9, array( 'shop_manager' ), array( 'manage_woocommerce' ) );
+		Store::$current_user = 9;
+
+		$this->assertSame( '1', $this->shortcodes()->render_bulk_applies( array( 'product' => 10, 'role' => 'all' ) ) );
+	}
+
+	public function test_bulk_table_is_empty_for_a_hidden_product() {
+		// 'region_a' hides category 555 from dealers, even with their own bulk tier.
+		$this->seed_dealer_bulk_product();
+		$this->set_terms( 10, 'product_cat', array( 555 ) );
+		Store::add_user( 5, array( 'dealer' ), array( 'dealer' ) );
+		Store::$current_user = 5;
+
+		$this->assertSame( '', $this->shortcodes()->render_bulk_applies( array( 'product' => 10 ) ) );
+	}
 }
