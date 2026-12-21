@@ -141,6 +141,10 @@ if ( ! function_exists( 'add_option' ) ) {
 	 * @return bool
 	 */
 	function add_option( $name, $value ) {
+		// Like WordPress: an existing option is left alone and false returned.
+		if ( array_key_exists( $name, Store::$options ) ) {
+			return false;
+		}
 		Store::$options[ $name ] = $value;
 		return true;
 	}
@@ -413,5 +417,54 @@ if ( ! function_exists( 'wc_get_product' ) ) {
 	 */
 	function wc_get_product( $product_id ) {
 		return (int) $product_id > 0 ? new \WCPricebook\Tests\FakeProduct( (int) $product_id ) : false;
+	}
+}
+
+if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
+	define( 'MINUTE_IN_SECONDS', 60 );
+}
+
+if ( ! function_exists( 'delete_option' ) ) {
+	/**
+	 * @param string $name Option name.
+	 * @return bool
+	 */
+	function delete_option( $name ) {
+		unset( Store::$options[ $name ] );
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_salt' ) ) {
+	/**
+	 * @param string $scheme Salt scheme.
+	 * @return string
+	 */
+	function wp_salt( $scheme = 'auth' ) {
+		return 'test-salt-' . $scheme;
+	}
+}
+
+if ( ! function_exists( 'wp_upload_dir' ) ) {
+	/**
+	 * Uploads dir under Store::$uploads_dir (set by tests that write files).
+	 *
+	 * @return array<string,string>
+	 */
+	function wp_upload_dir( $time = null, $create = true ) {
+		return array(
+			'basedir' => Store::$uploads_dir,
+			'error'   => '' === Store::$uploads_dir ? 'no uploads' : '',
+		);
+	}
+}
+
+if ( ! function_exists( 'wp_mkdir_p' ) ) {
+	/**
+	 * @param string $dir Directory.
+	 * @return bool
+	 */
+	function wp_mkdir_p( $dir ) {
+		return is_dir( $dir ) || mkdir( $dir, 0777, true );
 	}
 }

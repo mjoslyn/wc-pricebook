@@ -35,6 +35,9 @@ class Store {
 	/** @var int */
 	public static $current_user = 0;
 
+	/** @var string Uploads base dir for tests that write files ('' = none). */
+	public static $uploads_dir = '';
+
 	/** @var array<string,array<int,callable>> filter tag => callbacks */
 	public static $filters = array();
 
@@ -52,6 +55,7 @@ class Store {
 		self::$users        = array();
 		self::$current_user = 0;
 		self::$filters      = array();
+		self::$uploads_dir  = '';
 	}
 
 	/**

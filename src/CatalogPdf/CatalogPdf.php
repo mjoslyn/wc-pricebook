@@ -323,11 +323,30 @@ class CatalogPdf {
 	 * @return void
 	 */
 	private function serve( $format ) {
+		$body = $this->cached_body( $format );
+		if ( null === $body ) {
+			status_header( 503 );
+			header( 'Retry-After: 10' );
+			nocache_headers();
+			exit;
+		}
+		$this->send( $format, $body );
+	}
+
+	/**
+	 * The catalog body for the current viewer: a fresh cached copy when one exists,
+	 * otherwise a new build (written to the cache). Returns null when another request
+	 * is already building the same file, so the caller can answer 503.
+	 *
+	 * @param string $format 'pdf' or 'csv'.
+	 * @return string|null
+	 */
+	public function cached_body( $format ) {
 		$cache_file = $this->cache_file( $format );
 		$ttl        = $this->cache_ttl();
 
 		if ( '' !== $cache_file && is_readable( $cache_file ) && ( time() - (int) filemtime( $cache_file ) ) < $ttl ) {
-			$this->send( $format, (string) file_get_contents( $cache_file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			return (string) file_get_contents( $cache_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 		}
 
 		$lock = '' !== $cache_file ? self::LOCK_PREFIX . md5( $cache_file ) : '';
@@ -336,17 +355,14 @@ class CatalogPdf {
 			// builds the file about once (best effort: the check is not atomic).
 			if ( ! add_option( $lock, time(), '', false ) ) {
 				if ( time() - (int) get_option( $lock, 0 ) < self::LOCK_SECONDS ) {
-					status_header( 503 );
-					header( 'Retry-After: 10' );
-					nocache_headers();
-					exit;
+					return null;
 				}
 				update_option( $lock, time(), false ); // Stale lock from a request that died.
 			}
 		}
 
 		try {
-			$body = 'csv' === $format ? "\xEF\xBB\xBF" . $this->build_csv() : $this->build_pdf();
+			$body = $this->build( $format );
 			if ( '' !== $cache_file ) {
 				$this->prune_cache();
 				@file_put_contents( $cache_file, $body, LOCK_EX ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
@@ -357,7 +373,17 @@ class CatalogPdf {
 			}
 		}
 
-		$this->send( $format, $body );
+		return $body;
+	}
+
+	/**
+	 * Build the catalog in the given format (uncached).
+	 *
+	 * @param string $format 'pdf' or 'csv'.
+	 * @return string
+	 */
+	protected function build( $format ) {
+		return 'csv' === $format ? "\xEF\xBB\xBF" . $this->build_csv() : $this->build_pdf();
 	}
 
 	/**
