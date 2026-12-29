@@ -260,6 +260,9 @@ class WooHooksTest extends TestCase {
 
 		$this->assertInstanceOf( \WP_Error::class, $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/store/v1/products/30' ) ) );
 		$this->assertInstanceOf( \WP_Error::class, $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/store/products/30' ) ) );
+		// WP REST routing is case-insensitive, so the check must be too.
+		$this->assertInstanceOf( \WP_Error::class, $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/Store/v1/PRODUCTS/30' ) ) );
+		$this->assertInstanceOf( \WP_Error::class, $this->hooks->block_hidden_store_api_product( null, null, $request( '/WC/STORE/V1/Products/30/' ) ) );
 		$this->assertNull( $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/store/v1/products/31' ) ) );
 		// Other routes and already-answered requests are left alone.
 		$this->assertNull( $this->hooks->block_hidden_store_api_product( null, null, $request( '/wc/store/v1/products/30/reviews' ) ) );

@@ -498,7 +498,8 @@ class WooHooks {
 		if ( null !== $response || ! is_object( $request ) || ! method_exists( $request, 'get_route' ) ) {
 			return $response;
 		}
-		if ( ! preg_match( '#^/wc/store(?:/v\d+)?/products/([^/]+)/?$#', (string) $request->get_route(), $m ) ) {
+		// Case-insensitive, as WP REST routing is: /wc/Store/v1/PRODUCTS/30 reaches the same handler.
+		if ( ! preg_match( '#^/wc/store(?:/v\d+)?/products/([^/]+)/?$#i', (string) $request->get_route(), $m ) ) {
 			return $response;
 		}
 
